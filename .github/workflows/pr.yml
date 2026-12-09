@@ -1,0 +1,17 @@
+# CI pada Pull Request: validasi saja, tidak men-deploy ke Swarm.
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: ./.github/workflows/reusable-swarm.yml
+    with:
+      mode: check
+      image_tag: pr-${{ github.event.pull_request.number }}-${{ github.sha }}

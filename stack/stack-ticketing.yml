@@ -1,0 +1,174 @@
+version: "3.8"
+
+x-worker-deploy: &worker-deploy
+  mode: replicated
+  replicas: 2
+  placement:
+    constraints:
+      - node.role == worker
+      - node.labels.tier == app
+  update_config:
+    parallelism: 1
+    delay: 5s
+    order: start-first
+    failure_action: rollback
+    monitor: 10s
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+  restart_policy:
+    condition: on-failure
+    delay: 5s
+    max_attempts: 3
+  resources:
+    limits:
+      cpus: "0.30"
+      memory: 128M
+    reservations:
+      cpus: "0.05"
+      memory: 32M
+
+# Overlay terenkripsi per jalur bisnis. Swarm tidak punya NetworkPolicy;
+# service hanya bisa resolve/memanggil service lain di network yang sama.
+x-encrypted-overlay: &encrypted-overlay
+  driver: overlay
+  driver_opts:
+    encrypted: "true"
+
+services:
+  ticketing-ui:
+    image: ${REGISTRY}/ticketing-ui:${IMAGE_TAG:-v1}
+    networks:
+      - public-net
+      - browse-net
+      - checkout-net
+    deploy:
+      <<: *worker-deploy
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.ticketing.rule=Host(`ticketing.swarm.local`)"
+        - "traefik.http.routers.ticketing.entrypoints=web"
+        - "traefik.http.services.ticketing.loadbalancer.server.port=80"
+
+  cinema-svc:
+    image: ${REGISTRY}/cinema-svc:${IMAGE_TAG:-v1}
+    environment:
+      ADDR: ":8081"
+      DEPLOY_ENV: swarm-lab
+      LOG_LEVEL: info
+    secrets:
+      - newrelic_license_key
+    configs:
+      - source: app_env_banner
+        target: /etc/app/banner.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - browse-net
+    deploy:
+      <<: *worker-deploy
+
+  layout-svc:
+    image: ${REGISTRY}/layout-svc:${IMAGE_TAG:-v1}
+    environment:
+      ADDR: ":8082"
+      DEPLOY_ENV: swarm-lab
+      LOG_LEVEL: info
+    secrets:
+      - newrelic_license_key
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - browse-net
+    deploy:
+      <<: *worker-deploy
+
+  checkout-svc:
+    image: ${REGISTRY}/checkout-svc:${IMAGE_TAG:-v1}
+    environment:
+      ADDR: ":8083"
+      PAYMENT_URL: http://payment-svc:8084
+      DEPLOY_ENV: swarm-lab
+      LOG_LEVEL: info
+    secrets:
+      - newrelic_license_key
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8083/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - checkout-net
+    deploy:
+      <<: *worker-deploy
+
+  payment-svc:
+    image: ${REGISTRY}/payment-svc:${IMAGE_TAG:-v1}
+    environment:
+      ADDR: ":8084"
+      BANK_URL: http://bank-svc:8085
+      DEPLOY_ENV: swarm-lab
+      LOG_LEVEL: info
+    secrets:
+      - newrelic_license_key
+      - payment_api_key
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8084/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - checkout-net
+      - payment-net
+    deploy:
+      <<: *worker-deploy
+
+  bank-svc:
+    image: ${REGISTRY}/bank-svc:${IMAGE_TAG:-v1}
+    environment:
+      ADDR: ":8085"
+      DEPLOY_ENV: swarm-lab
+      LOG_LEVEL: info
+    secrets:
+      - newrelic_license_key
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8085/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - payment-net
+    deploy:
+      <<: *worker-deploy
+      replicas: 1
+
+networks:
+  public-net:
+    external: true
+  browse-net:
+    <<: *encrypted-overlay
+  checkout-net:
+    <<: *encrypted-overlay
+  payment-net:
+    <<: *encrypted-overlay
+
+secrets:
+  newrelic_license_key:
+    external: true
+  payment_api_key:
+    external: true
+
+configs:
+  app_env_banner:
+    external: true

@@ -1,0 +1,30 @@
+# CD setelah merge ke main: build image di Manager, push registry lokal, stack deploy.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.tag.outputs.image_tag }}
+    steps:
+      - id: tag
+        run: echo "image_tag=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: prepare
+    uses: ./.github/workflows/reusable-swarm.yml
+    with:
+      mode: deploy
+      image_tag: ${{ needs.prepare.outputs.image_tag }}
+    secrets:
+      SWARM_SSH_KEY: ${{ secrets.SWARM_SSH_KEY }}
+      SWARM_HOST: ${{ secrets.SWARM_HOST }}
+      SWARM_USER: ${{ secrets.SWARM_USER }}
